@@ -40,8 +40,9 @@ class HearthCycleDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     reads the overview and the days hourly, as before.
 
     ``data`` is ``{"overview", "days", "cycles", "predictions", "settings",
-    "symptoms", "pregnancy"}``. ``days`` holds only the period fields (see
-    insights.period_days); a day's other fields are read on demand.
+    "symptoms", "pregnancy"}``. ``days`` holds the period fields and compact
+    markers of what else was logged (see insights.period_days); notes and
+    the full day are read on demand.
     """
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: HearthCycleClient) -> None:

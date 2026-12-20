@@ -2,7 +2,7 @@
 
 The panel subscribes once and receives a full snapshot every time the
 coordinator updates. Period writes (set_period, cycle_start,
-unmark_cycle_start) need a period-scope key; the full day editor
+unmark_cycle_start, period_end) need a period-scope key; the full day editor
 (update_day) and pregnancy mode need a log-scope key. Each write is labelled
 with the Home Assistant user who made it (X-Source), which HearthCycle shows
 on the day.
@@ -37,6 +37,7 @@ from .const import (
     DOMAIN,
     FLOWS,
     MOOD_MAX,
+    OVULATION_TEST,
     PREGNANCY_TEST,
     SEX_ACTIVITY,
 )
@@ -216,6 +217,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_period)
     websocket_api.async_register_command(hass, ws_cycle_start)
     websocket_api.async_register_command(hass, ws_unmark_cycle_start)
+    websocket_api.async_register_command(hass, ws_period_end)
     websocket_api.async_register_command(hass, ws_pregnancy)
     websocket_api.async_register_command(hass, ws_day)
     websocket_api.async_register_command(hass, ws_update_day)
@@ -386,6 +388,29 @@ async def ws_unmark_cycle_start(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/period_end",
+        vol.Optional("entry_id"): str,
+        vol.Required("date"): _date,
+        vol.Optional("active", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_period_end(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Mark a day as the last day of its period, or take the mark back."""
+
+    async def action(client):
+        if msg["active"]:
+            await client.async_mark_period_end(msg["date"])
+        else:
+            await client.async_unmark_period_end(msg["date"])
+
+    await _write(hass, connection, msg, action)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/pregnancy",
         vol.Optional("entry_id"): str,
         vol.Required("active"): bool,
@@ -454,6 +479,8 @@ _DAY_FIELDS = {
     vol.Optional("bbt"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=120))),
     vol.Optional("cervical_mucus"): vol.In(CERVICAL_MUCUS),
     vol.Optional("pregnancy_test"): vol.In(PREGNANCY_TEST),
+    vol.Optional("ovulation_test"): vol.In(OVULATION_TEST),
+    vol.Optional("ovulation"): bool,
     vol.Optional("cycle_factor_keys"): vol.All(
         [vol.All(str, vol.Length(min=1, max=40))], vol.Length(max=20)
     ),

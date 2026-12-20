@@ -32,8 +32,8 @@ Assistant; it is shown only once. An account can hold several keys, each revocab
   | Scope | Sensors and panel can… |
   |---|---|
   | `read` | show everything (view only) |
-  | `period` | also log period days and flow, and mark or remove a cycle start |
-  | `log` | also edit every day field (mood, symptoms, temperature, cervical mucus, sex, pregnancy test, cycle factors, notes) and turn pregnancy mode on or off |
+  | `period` | also log period days and flow, mark or remove a cycle start, and mark a period's last day |
+  | `log` | also edit every day field (mood, symptoms, temperature, cervical mucus, sex, pregnancy test, ovulation test, ovulation day, cycle factors, notes) and turn pregnancy mode on or off |
   | `manage` | also register Home Assistant as HearthCycle's **change webhook**, so edits made in HearthCycle show up within seconds instead of within a minute |
 
   Switch keys any time with Settings → Devices & services → HearthCycle → ⋮ → **Reconfigure**.
@@ -84,23 +84,30 @@ A sidebar panel in the style of Home Assistant's own pages:
 
 - **Today** — a cycle ring (day N of ~average, period and estimated fertile window marked), the
   phase, next period, fertile window and ovulation, and one-tap logging: *Period started today*
-  with a flow, or today's flow while a period is running. While pregnancy mode is on, a card shows
+  with a flow, or today's flow while a period is running, and *Last day of period* to end it (or
+  *It ended yesterday* the next morning). While pregnancy mode is on, a card shows
   the week, trimester, due date and this week's notes from HearthCycle; a `log` key can turn
   pregnancy mode on (from a due date or the last period) and off.
-- **Calendar** — a month view of logged period days (shaded by flow), cycle starts, and
-  HearthCycle's own forecast: predicted periods, fertile window and peak, and ovulation. Weeks
+- **Calendar** — a month view of logged period days (shaded by flow), cycle starts, the last day
+  of each period, small markers for what else was logged (sex, ovulation tests, pregnancy tests,
+  symptoms, mood, and a dot for temperature, mucus, cycle factors or a note), marked ovulation
+  days, and HearthCycle's own forecast: predicted periods, fertile window and peak, and ovulation. Weeks
   start on the day set in HearthCycle unless your Home Assistant profile picks one. Tap a day to set
-  or clear its period and flow or start a cycle there; with a `log` key, the same dialog edits
-  mood, symptoms, temperature (in the unit set in HearthCycle), cervical mucus, sex, pregnancy test,
-  cycle factors and notes, showing only the fields you track in HearthCycle. Every change has an
+  or clear its period and flow, mark it as the period's last day, or start a cycle there; with a
+  `log` key, the same dialog edits mood, symptoms, temperature (in the unit set in HearthCycle),
+  cervical mucus, sex, pregnancy test, ovulation (LH) test and an *Ovulated this day* mark (with
+  *Track ovulation* on in HearthCycle), cycle factors and notes, showing only the fields you track in HearthCycle. Every change has an
   Undo.
 - **Insights** — average cycle and period length, range, cycles tracked, and HearthCycle's last 12
   cycles as bars (uncertain starts marked with ?). A cog marks a cycle that HearthCycle starts from
   its *last period start* setting rather than a logged period; tap it (or the day in the calendar)
   to remove that start.
 
-The snapshot the panel receives holds period days, forecasts, cycles and settings. A day's other
-fields (mood, symptoms, notes…) are read from HearthCycle only when someone opens that day.
+The snapshot the panel receives holds the logged days (period fields plus the calendar markers:
+sex, mood, symptom ids, temperature, mucus, test results, the ovulation mark, cycle factors and
+whether a note exists), forecasts, cycles and settings, so everyone the account is shared with
+sees those markers. The text of a note is read from HearthCycle only when someone opens that day.
+Marking a period's last day needs HearthCycle with the period-end API; older servers refuse it.
 
 ### Who sees which account
 

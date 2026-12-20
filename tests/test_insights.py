@@ -6,11 +6,63 @@ from custom_components.hearthcycle.insights import cycles, period_days, predicte
 from .conftest import DAYS
 
 
-def test_period_days_keeps_only_period_fields():
+def test_period_days_keeps_period_fields_and_markers_but_no_note_text():
     logged = period_days(DAYS)
-    assert set(logged) == {"2026-11-15", "2026-11-16", "2026-11-17", "2026-12-13", "2026-12-14"}
-    assert logged["2026-11-16"] == {"period": True, "flow": "heavy", "start": False, "uncertain": False}
-    assert all("notes" not in v for v in logged.values())
+    assert set(logged) == {"2026-11-15", "2026-11-16", "2026-11-17", "2026-11-20", "2026-12-13", "2026-12-14"}
+    assert logged["2026-11-16"] == {
+        "period": True,
+        "flow": "heavy",
+        "start": False,
+        "uncertain": False,
+        "end": False,
+        "notes": True,
+    }
+    assert logged["2026-11-20"]["mood"] == 3
+    assert not logged["2026-11-20"]["period"]
+    assert all(v.get("notes") in (None, True) for v in logged.values())
+
+
+def test_period_days_markers_and_period_end():
+    logged = period_days(
+        [
+            {
+                "date": "2026-12-01",
+                "is_period": True,
+                "period_end": True,
+                "sex_activity": "unprotected",
+                "ovulation_test": "peak",
+                "ovulation": True,
+                "symptom_ids": [3],
+                "pregnancy_test": "none",
+            }
+        ]
+    )
+    day = logged["2026-12-01"]
+    assert day["end"] is True
+    assert day["sex"] == "unprotected"
+    assert day["lh"] == "peak"
+    assert day["ovulation"] is True
+    assert day["symptoms"] == [3]
+    assert "ptest" not in day
+
+
+def test_cycles_stop_the_period_at_a_marked_end():
+    days = [
+        {"date": "2026-10-01", "is_period": True, "cycle_start": True},
+        {"date": "2026-10-02", "is_period": True, "period_end": True},
+        {"date": "2026-10-03", "is_period": True},
+    ]
+    result = cycles(period_days(days), date(2026, 10, 5))
+    assert result[0]["period_length"] == 2
+
+
+def test_fallback_starts_ignore_a_non_period_day_before():
+    days = [
+        {"date": "2026-10-01", "is_period": False, "mood": 2},
+        {"date": "2026-10-02", "is_period": True},
+    ]
+    result = cycles(period_days(days), date(2026, 10, 5))
+    assert [c["start"] for c in result] == ["2026-10-02"]
 
 
 def test_cycles_from_marks():

@@ -1,8 +1,9 @@
 // HearthCycle panel for Home Assistant.
 // Data comes from the integration's websocket feed (hearthcycle/subscribe): the
-// overview, period days, HearthCycle's forecast and cycle list, settings and
-// pregnancy status. A day's other fields (mood, symptoms, notes…) are read only
-// when that day is opened (hearthcycle/day). Period days need a "period"-scope
+// overview, logged days (period fields plus markers for sex, mood, symptoms,
+// tests…), HearthCycle's forecast and cycle list, settings and pregnancy
+// status. A day's full entry (notes included) is read only when that day is
+// opened (hearthcycle/day). Period days need a "period"-scope
 // key; the rest of the day editor and pregnancy mode need a "log" key.
 import {
   LitElement,
@@ -51,6 +52,12 @@ const TESTS = [
   ["negative", "Negative"],
   ["positive", "Positive"],
 ];
+const LH_TESTS = [
+  ["negative", "Negative"],
+  ["positive", "Positive"],
+  ["peak", "Peak"],
+];
+const LH_LABEL = Object.fromEntries(LH_TESTS);
 const FACTORS = [
   ["stress", "Stress"],
   ["illness", "Illness"],
@@ -66,6 +73,8 @@ const EDIT_FIELDS = [
   "cervical_mucus",
   "sex_activity",
   "pregnancy_test",
+  "ovulation_test",
+  "ovulation",
   "cycle_factor_keys",
   "notes",
 ];
@@ -381,6 +390,35 @@ class HearthCyclePanel extends LitElement {
     }
   }
 
+  // Mark (or unmark) a day as the last day of its period. HearthCycle fills
+  // the unlogged days since the period started.
+  async _setPeriodEnd(iso, active = true) {
+    this._busy = true;
+    try {
+      await this._send("period_end", { date: iso, active });
+      const when = iso === this._today ? "today" : `on ${this._fmt(iso)}`;
+      this._showToast(
+        active ? `Period ended ${when}` : `${this._fmt(iso)} is no longer the last day`,
+        () => {
+          this._toast = null;
+          return this._send("period_end", { date: iso, active: !active })
+            .then(() => this._showToast("Change undone"))
+            .catch((err) => this._showToast(this._errorText(err)));
+        }
+      );
+      return true;
+    } catch (err) {
+      this._showToast(
+        err?.message === "invalid period end day"
+          ? "That day isn't inside a period that has started, so it can't be its last day."
+          : this._errorText(err)
+      );
+      return false;
+    } finally {
+      this._busy = false;
+    }
+  }
+
   async _startCycle(iso, flow, extra = {}) {
     const prev = this._days[iso] || { period: false, flow: null, start: false };
     this._busy = true;
@@ -445,6 +483,8 @@ class HearthCyclePanel extends LitElement {
       cervical_mucus: d.cervical_mucus || "none",
       sex_activity: d.sex_activity || "none",
       pregnancy_test: d.pregnancy_test || "none",
+      ovulation_test: d.ovulation_test || "none",
+      ovulation: !!d.ovulation,
       cycle_factor_keys: [...(d.cycle_factor_keys || [])],
       notes: d.notes || "",
     };
@@ -700,7 +740,7 @@ class HearthCyclePanel extends LitElement {
                 <dd>
                   ${ov.ovulation_date
                     ? html`${this._fmt(ov.ovulation_date)}
-                        <span class="muted">· ${ov.ovulation_confirmed ? "confirmed by temperature" : "estimated"}</span>`
+                        <span class="muted">· ${ov.ovulation_confirmed ? "confirmed by your records" : "estimated"}</span>`
                     : html`<span class="muted">Not estimated</span>`}
                 </dd>
               </div>
@@ -855,12 +895,21 @@ class HearthCyclePanel extends LitElement {
           <button class="btn text" ?disabled=${disabled} @click=${() => this._setPeriod(today, false)}>
             Not a period day
           </button>
+          ${entry.end
+            ? html`<button class="btn" ?disabled=${disabled} @click=${() => this._setPeriodEnd(today, false)}>
+                <ha-icon icon="mdi:undo"></ha-icon><span>Not the last day</span>
+              </button>`
+            : html`<button class="btn" ?disabled=${disabled} @click=${() => this._setPeriodEnd(today)}>
+                <ha-icon icon="mdi:water-check-outline"></ha-icon><span>Last day of period</span>
+              </button>`}
         </div>
       </div>`;
     }
 
     // Continuing a period from yesterday is a period day, not a new cycle.
-    const continuing = !!yesterday?.period;
+    // Once yesterday is marked as the last day, today is not a continuation.
+    const continuing = !!yesterday?.period && !yesterday?.end;
+    const yesterdayIso = isoDay(addDays(parseDay(today), -1));
     return html`<div class="card log">
       <div class="log-head">
         <ha-icon icon="mdi:calendar-plus"></ha-icon>
@@ -872,7 +921,10 @@ class HearthCyclePanel extends LitElement {
       ${this._renderFlowPicker(this._flow, (f) => (this._flow = f), disabled)}
       <div class="log-foot">
         ${continuing
-          ? html`<button class="btn text" ?disabled=${disabled} @click=${() => this._startCycle(today, this._flow)}>
+          ? html`<button class="btn text" ?disabled=${disabled} @click=${() => this._setPeriodEnd(yesterdayIso)}>
+                It ended yesterday
+              </button>
+              <button class="btn text" ?disabled=${disabled} @click=${() => this._startCycle(today, this._flow)}>
                 New cycle instead
               </button>
               <button class="btn primary" ?disabled=${disabled} @click=${() => this._setPeriod(today, true, this._flow)}>
@@ -941,13 +993,17 @@ class HearthCyclePanel extends LitElement {
       if (this._inFertileWindow(iso)) classes.push("fertile");
       if (this._marks(iso)?.includes("peak")) classes.push("peak");
       if (this._marks(iso)?.includes("window") && !entry?.period) classes.push("window");
+      if (entry?.end) classes.push("period-end");
+      const markers = this._dayMarkers(entry);
       const label = [
         this._fmt(iso, { weekday: "long", month: "long", day: "numeric" }),
         entry?.period ? `period${entry.flow ? `, ${entry.flow} flow` : ""}` : "",
         entry?.start ? "cycle start" : "",
         !entry?.period && this._isPredicted(iso) ? "predicted period" : "",
         this._inFertileWindow(iso) ? "estimated fertile window" : "",
-        this._isOvulation(iso) ? "estimated ovulation" : "",
+        entry?.end ? "last day of the period" : "",
+        entry?.ovulation ? "ovulated (marked)" : this._isOvulation(iso) ? "estimated ovulation" : "",
+        ...markers.map((m) => m[1]),
       ]
         .filter(Boolean)
         .join(", ");
@@ -959,7 +1015,16 @@ class HearthCyclePanel extends LitElement {
       >
         <span class="num">${d.getDate()}</span>
         ${entry?.start || this._storedStart(iso) ? html`<i class="start" title="Cycle start"></i>` : nothing}
-        ${this._isOvulation(iso) ? html`<ha-icon class="ovu" icon="mdi:egg-outline"></ha-icon>` : nothing}
+        ${entry?.ovulation
+          ? html`<ha-icon class="ovu marked" icon="mdi:egg"></ha-icon>`
+          : this._isOvulation(iso)
+          ? html`<ha-icon class="ovu" icon="mdi:egg-outline"></ha-icon>`
+          : nothing}
+        ${markers.length
+          ? html`<span class="marks">${markers.slice(0, 4).map(
+              ([icon, , cls]) => html`<ha-icon class=${cls || ""} icon=${icon}></ha-icon>`
+            )}</span>`
+          : nothing}
       </button>`);
     }
 
@@ -983,6 +1048,12 @@ class HearthCyclePanel extends LitElement {
         <span><i class="sw fertile"></i>Estimated fertile window</span>
         <span><ha-icon icon="mdi:egg-outline"></ha-icon>Ovulation (est.)</span>
         <span><i class="sw start"></i>Cycle start</span>
+        <span><i class="sw end"></i>Last day of period</span>
+        <span><ha-icon class="lg-mark" icon="mdi:heart"></ha-icon>Sex</span>
+        <span><ha-icon class="lg-mark" icon="mdi:test-tube"></ha-icon>Ovulation test</span>
+        <span><ha-icon class="lg-mark" icon="mdi:bandage"></ha-icon>Symptoms</span>
+        <span><ha-icon class="lg-mark" icon="mdi:emoticon-outline"></ha-icon>Mood</span>
+        <span><ha-icon class="lg-mark" icon="mdi:dots-horizontal"></ha-icon>Other notes</span>
       </div>
       <p class="hint muted">${this._canWrite ? "Tap a day to log or change it." : "Tap a day to see it."}</p>
       ${this._data.forecast
@@ -990,6 +1061,35 @@ class HearthCyclePanel extends LitElement {
             Predictions shown through ${this._fmt(this._data.forecast.to, { month: "long", day: "numeric", year: "numeric" })}.
           </p>`
         : nothing}`;
+  }
+
+  // [icon, label, class] for what else was logged on a day, most telling first
+  _dayMarkers(entry) {
+    if (!entry) return [];
+    const out = [];
+    if (entry.sex)
+      out.push(["mdi:heart", `sex, ${entry.sex}`, entry.sex === "unprotected" ? "m-sex strong" : "m-sex"]);
+    if (entry.lh)
+      out.push(["mdi:test-tube", `ovulation test ${LH_LABEL[entry.lh].toLowerCase()}`, entry.lh === "negative" ? "m-lh" : "m-lh strong"]);
+    if (entry.ptest)
+      out.push(["mdi:human-pregnant", `pregnancy test ${entry.ptest}`, entry.ptest === "positive" ? "m-ptest strong" : "m-ptest"]);
+    if (entry.symptoms?.length) {
+      const names = (this._data.symptoms || [])
+        .filter((s) => entry.symptoms.includes(s.id))
+        .map((s) => s.name);
+      out.push(["mdi:bandage", names.length ? `symptoms: ${names.join(", ")}` : "symptoms", "m-sym"]);
+    }
+    if (entry.mood) {
+      const mood = MOODS.find(([v]) => v === entry.mood);
+      out.push(["mdi:emoticon-outline", `mood ${mood ? mood[2].toLowerCase() : entry.mood}`, "m-mood"]);
+    }
+    const other = [];
+    if (entry.bbt) other.push(`temperature ${this._toUnit(entry.bbt)}°${this._unit.toUpperCase()}`);
+    if (entry.mucus) other.push(`mucus ${(MUCUS.find(([v]) => v === entry.mucus) || [, entry.mucus])[1].toLowerCase()}`);
+    if (entry.factors?.length) other.push("cycle factors");
+    if (entry.notes) other.push("a note");
+    if (other.length) out.push(["mdi:dots-horizontal", other.join(", "), "m-other"]);
+    return out;
   }
 
   _renderDayDialog() {
@@ -1002,8 +1102,11 @@ class HearthCyclePanel extends LitElement {
     if (stored) facts.push(["mdi:cog-outline", "Cycle start from HearthCycle's settings (no period logged)"]);
     if (!entry.period && this._isPredicted(iso)) facts.push(["mdi:water-outline", "Predicted period"]);
     if (this._inFertileWindow(iso)) facts.push(["mdi:leaf", "Estimated fertile window"]);
-    if (this._isOvulation(iso))
+    if (entry.end) facts.push(["mdi:water-check-outline", "Last day of the period"]);
+    if (entry.ovulation) facts.push(["mdi:egg", "Ovulated (marked)"]);
+    else if (this._isOvulation(iso))
       facts.push(["mdi:egg-outline", this._ov.ovulation_confirmed ? "Ovulation (confirmed)" : "Ovulation (estimated)"]);
+    if (entry.lh) facts.push(["mdi:test-tube", `Ovulation test: ${LH_LABEL[entry.lh].toLowerCase()}`]);
 
     return html`${this._dialogHeader(this._fmt(iso, { weekday: "long", month: "long", day: "numeric" }))}
       <div class="dialog-body">
@@ -1041,6 +1144,12 @@ class HearthCyclePanel extends LitElement {
         ${this._renderDayDetails()}
       </div>
       <div class="dialog-foot">
+        ${entry.period && iso <= this._today && this._canWrite
+          ? html`<button class="btn" ?disabled=${disabled} @click=${() => this._setPeriodEnd(iso, !entry.end)}>
+              <ha-icon icon=${entry.end ? "mdi:undo" : "mdi:water-check-outline"}></ha-icon>
+              <span>${entry.end ? "Not the last day" : "Last day of period"}</span>
+            </button>`
+          : nothing}
         ${stored && this._canWrite
           ? html`<button class="btn" ?disabled=${disabled} @click=${() => this._confirmRemoveStoredStart(iso)}>
               <ha-icon icon="mdi:flag-remove-outline"></ha-icon><span>Remove cycle start</span>
@@ -1152,6 +1261,22 @@ class HearthCyclePanel extends LitElement {
       ${this._shows("show_cervical_mucus") ? choice("cervical_mucus", MUCUS, "Cervical mucus") : nothing}
       ${this._shows("show_sex_chip") ? choice("sex_activity", SEX, "Sex") : nothing}
       ${choice("pregnancy_test", TESTS, "Pregnancy test")}
+      ${this._shows("show_ovulation") || d.ovulation_test !== "none" || d.ovulation
+        ? html`${choice("ovulation_test", LH_TESTS, "Ovulation test (LH)")}
+            <div class="field">
+              <div class="segmented chips" role="group" aria-label="Ovulation">
+                <button
+                  role="checkbox"
+                  aria-checked=${d.ovulation ? "true" : "false"}
+                  class=${d.ovulation ? "selected" : ""}
+                  ?disabled=${off}
+                  @click=${() => this._setDraft("ovulation", !d.ovulation)}
+                >
+                  <ha-icon icon="mdi:egg"></ha-icon> Ovulated this day
+                </button>
+              </div>
+            </div>`
+        : nothing}
       ${this._shows("show_cycle_factors") ? chips("cycle_factor_keys", FACTORS, "Cycle factors") : nothing}
       ${this._shows("show_notes_field")
         ? html`<div class="field">
@@ -1855,6 +1980,41 @@ class HearthCyclePanel extends LitElement {
         --mdc-icon-size: 14px;
         color: var(--ov-fertile);
       }
+      .cal-day .ovu.marked {
+        color: var(--ov-fertile);
+        filter: drop-shadow(0 0 1px var(--ov-surface));
+      }
+      .cal-day .marks {
+        position: absolute;
+        top: 2px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 1px;
+        pointer-events: none;
+      }
+      .cal-day .marks ha-icon {
+        --mdc-icon-size: 10px;
+        opacity: 0.75;
+      }
+      .cal-day .marks ha-icon.strong {
+        opacity: 1;
+      }
+      .cal-day .marks .m-sex {
+        color: #d14d72;
+      }
+      .cal-day .marks .m-lh {
+        color: var(--ov-fertile);
+      }
+      .cal-day.period .marks ha-icon {
+        color: inherit;
+      }
+      .cal-day.period-end {
+        box-shadow: inset -4px 0 0 0 var(--ov-text);
+      }
+      .legend ha-icon.lg-mark {
+        color: var(--ov-muted);
+      }
       .legend {
         display: flex;
         flex-wrap: wrap;
@@ -1891,6 +2051,11 @@ class HearthCyclePanel extends LitElement {
       .sw.start {
         width: 8px;
         height: 8px;
+        background: var(--ov-text);
+      }
+      .sw.end {
+        border-radius: 2px;
+        width: 4px;
         background: var(--ov-text);
       }
       .hint {

@@ -37,7 +37,8 @@ def test_apply_changes_is_idempotent_and_handles_deletes():
         "reset": False,
     }
     result = apply_changes(held, feed)
-    assert "2026-12-13" not in result  # no longer a period day
+    assert result["2026-12-13"]["period"] is False  # no longer a period day
+    assert result["2026-12-13"]["mood"] == 3  # but it carries a mood marker
     assert result["2026-12-14"]["flow"] == "light"
     assert apply_changes(result, feed) == result
     assert apply_changes(result, {"days": [], "deleted": [], "reset": True}) == {}

@@ -34,6 +34,8 @@ CYCLE_FACTORS = ("stress", "illness", "travel", "sleep_disruption", "medication_
 CERVICAL_MUCUS = ("none", "dry", "moist", "creamy", "eggwhite")
 SEX_ACTIVITY = ("none", "protected", "unprotected")
 PREGNANCY_TEST = ("none", "negative", "positive")
+# LH (ovulation) test results; peak is what digital tests show at the surge.
+OVULATION_TEST = ("none", "negative", "positive", "peak")
 
 # Stored in entry.data: the webhook id HearthCycle posts change notices to.
 CONF_WEBHOOK_ID = "webhook_id"

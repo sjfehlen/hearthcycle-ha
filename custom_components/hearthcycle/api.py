@@ -199,6 +199,18 @@ class HearthCycleClient:
         """Remove a day's cycle-start mark, keeping its period and flow (period scope)."""
         await self._request("DELETE", f"/api/v1/days/{day.isoformat()}/cycle-start")
 
+    async def async_mark_period_end(self, day: date) -> None:
+        """Mark a day as the last day of its period (period scope).
+
+        HearthCycle fills the unlogged days since the period started and ends
+        the running period there.
+        """
+        await self._request("POST", f"/api/v1/days/{day.isoformat()}/period-end")
+
+    async def async_unmark_period_end(self, day: date) -> None:
+        """Remove a day's period-end mark; the filled days stay (period scope)."""
+        await self._request("DELETE", f"/api/v1/days/{day.isoformat()}/period-end")
+
     async def async_update_day(self, day: date, fields: dict[str, Any]) -> dict[str, Any]:
         """Change any of a day's fields; the rest keep their values (log scope)."""
         return await self._request("PATCH", f"/api/v1/days/{day.isoformat()}", json=fields)

@@ -1,8 +1,10 @@
 """Turn HearthCycle's day log into what the panel shows.
 
 Pure functions with no Home Assistant imports, so they are easy to test.
-Only the period fields of a day are kept: notes, mood, temperature, sex
-activity and symptoms never leave the integration.
+The calendar shows what was logged on each day: the period fields, plus
+compact markers for sex, mood, symptoms, temperature, mucus, tests and the
+ovulation mark. The text of notes never leaves the integration here (only
+whether a day has one); the day editor reads it on demand.
 """
 from __future__ import annotations
 
@@ -24,12 +26,49 @@ def _day(value: Any) -> date | None:
         return None
 
 
-def period_days(days: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The period-relevant days, keyed by ISO date.
+def _markers(entry: dict[str, Any]) -> dict[str, Any]:
+    """The non-period things logged on a day, only those that are set."""
+    out: dict[str, Any] = {}
+    sex = entry.get("sex_activity")
+    if sex in ("protected", "unprotected"):
+        out["sex"] = sex
+    try:
+        mood = int(entry.get("mood") or 0)
+    except (TypeError, ValueError):
+        mood = 0
+    if 1 <= mood <= 5:
+        out["mood"] = mood
+    symptoms = [s for s in entry.get("symptom_ids") or [] if isinstance(s, int)]
+    if symptoms:
+        out["symptoms"] = symptoms
+    bbt = entry.get("bbt")
+    if isinstance(bbt, (int, float)) and bbt > 0:
+        out["bbt"] = bbt
+    mucus = entry.get("cervical_mucus")
+    if mucus and mucus != "none":
+        out["mucus"] = mucus
+    ptest = entry.get("pregnancy_test")
+    if ptest in ("negative", "positive"):
+        out["ptest"] = ptest
+    lh = entry.get("ovulation_test")
+    if lh in ("negative", "positive", "peak"):
+        out["lh"] = lh
+    if entry.get("ovulation"):
+        out["ovulation"] = True
+    factors = entry.get("cycle_factor_keys") or []
+    if factors:
+        out["factors"] = list(factors)
+    if str(entry.get("notes") or "").strip():
+        out["notes"] = True
+    return out
 
-    Each value is ``{"period": bool, "flow": str | None, "start": bool,
-    "uncertain": bool}``. Days with neither a period nor a cycle start are left
-    out.
+
+def period_days(days: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The logged days, keyed by ISO date.
+
+    Each value has ``{"period": bool, "flow": str | None, "start": bool,
+    "uncertain": bool, "end": bool}`` plus any markers (see ``_markers``). Days
+    with nothing logged are left out.
     """
     result: dict[str, dict[str, Any]] = {}
     for entry in days:
@@ -38,7 +77,8 @@ def period_days(days: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             continue
         is_period = bool(entry.get("is_period"))
         start = bool(entry.get("cycle_start"))
-        if not (is_period or start):
+        markers = _markers(entry)
+        if not (is_period or start or markers):
             continue
         flow = entry.get("flow")
         result[day.isoformat()] = {
@@ -46,6 +86,8 @@ def period_days(days: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "flow": flow if is_period and flow in FLOWS else None,
             "start": start,
             "uncertain": bool(entry.get("is_uncertain")),
+            "end": is_period and bool(entry.get("period_end")),
+            **markers,
         }
         if entry.get("changed_by"):
             result[day.isoformat()]["by"] = str(entry["changed_by"])
@@ -73,7 +115,7 @@ def apply_changes(
         if kept:
             result.update(kept)
         else:
-            # Changed so that it is no longer a period day or a cycle start.
+            # Changed so that nothing is logged on it any more.
             result.pop(day.isoformat(), None)
     return result
 
@@ -114,17 +156,20 @@ def _cycle_starts(logged: dict[str, dict[str, Any]]) -> list[date]:
     period = sorted(date.fromisoformat(d) for d, v in logged.items() if v["period"])
     starts: list[date] = []
     for day in period:
-        if not starts or (day - timedelta(days=1)).isoformat() not in logged:
+        before = logged.get((day - timedelta(days=1)).isoformat())
+        if not starts or not (before and before["period"]):
             starts.append(day)
     return starts
 
 
 def _period_length(logged: dict[str, dict[str, Any]], start: date) -> int:
-    """Consecutive period days from a cycle start."""
+    """Consecutive period days from a cycle start, up to a marked end."""
     length = 0
     day = start
     while (entry := logged.get(day.isoformat())) and entry["period"]:
         length += 1
+        if entry.get("end"):
+            break
         day += timedelta(days=1)
     return length
 
