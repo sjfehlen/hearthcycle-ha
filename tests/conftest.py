@@ -62,9 +62,9 @@ def entry(hass):
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=1,
-        title="HearthCycle (10.5.1.57)",
-        data={CONF_BASE_URL: "http://10.5.1.57:30463", CONF_API_KEY: "ovk_test"},
-        unique_id="http://10.5.1.57:30463::abc",
+        title="HearthCycle (192.168.1.10)",
+        data={CONF_BASE_URL: "http://192.168.1.10:30463", CONF_API_KEY: "ovk_test"},
+        unique_id="http://192.168.1.10:30463::abc",
     )
     entry.add_to_hass(hass)
     return entry
@@ -83,7 +83,7 @@ SETTINGS = {
         "temperature_unit": "f",
         "show_historical_phases": False,
     },
-    "profile": {"display_name": "Sam", "week_starts_on": "sunday", "timezone": "America/Chicago"},
+    "profile": {"display_name": "Alex", "week_starts_on": "sunday", "timezone": "America/Chicago"},
     "notifications": {"change_webhook_configured": False},
     "pregnancy": {"active": False},
 }
@@ -114,7 +114,7 @@ CYCLES = [
 ]
 
 CURRENT_KEY = {
-    "account": {"display_name": "Sam", "timezone": "America/Chicago", "language": "en",
+    "account": {"display_name": "Alex", "timezone": "America/Chicago", "language": "en",
                 "onboarding_completed": True},
     "key": {"id": 3, "name": "Home Assistant", "scope": "log", "created_at": "2026-12-14T00:00:00Z"},
     "scopes": ["read", "period", "log"],

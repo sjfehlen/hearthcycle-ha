@@ -166,7 +166,7 @@ async def test_reconfigure_replaces_key(hass, setup, client):
     assert result["step_id"] == "reconfigure"
     with patch("custom_components.hearthcycle.api.HearthCycleClient.async_test_connection", AsyncMock()):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"name": "10.5.1.57", "api_key": "ovk_period"}
+            result["flow_id"], {"name": "192.168.1.10", "api_key": "ovk_period"}
         )
     assert result["reason"] == "reconfigure_successful"
     assert setup.data["api_key"] == "ovk_period"
@@ -179,17 +179,17 @@ async def test_setup_asks_for_a_name(hass, client):
     with patch("custom_components.hearthcycle.api.HearthCycleClient.async_test_connection", AsyncMock()):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            {"name": "Sam", "base_url": "http://10.5.1.57:30463/", "api_key": "ovk_a"},
+            {"name": "Alex", "base_url": "http://192.168.1.10:30463/", "api_key": "ovk_a"},
         )
         await hass.async_block_till_done()
-    assert result["title"] == "HearthCycle (Sam)"
-    assert result["data"]["name"] == "Sam"
-    assert hass.states.get("sensor.hearthcycle_sam_current_cycle_day").state == "2"
+    assert result["title"] == "HearthCycle (Alex)"
+    assert result["data"]["name"] == "Alex"
+    assert hass.states.get("sensor.hearthcycle_alex_current_cycle_day").state == "2"
 
     # A second account on the same server can't reuse the name
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"name": "sam", "base_url": "http://10.5.1.57:30463", "api_key": "ovk_b"}
+        result["flow_id"], {"name": "alex", "base_url": "http://192.168.1.10:30463", "api_key": "ovk_b"}
     )
     assert result["errors"] == {"name": "name_in_use"}
 
@@ -199,24 +199,24 @@ async def test_rename_moves_device_and_entity_ids(hass, setup, client):
 
     registry = er.async_get(hass)
     # Entity IDs as they were created from the old title, plus one the user customised
-    assert hass.states.get("sensor.hearthcycle_10_5_1_57_current_phase")
+    assert hass.states.get("sensor.hearthcycle_192_168_1_10_current_phase")
     registry.async_update_entity(
-        "sensor.hearthcycle_10_5_1_57_luteal_phase_length", new_entity_id="sensor.my_luteal"
+        "sensor.hearthcycle_192_168_1_10_luteal_phase_length", new_entity_id="sensor.my_luteal"
     )
 
     result = await setup.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"name": "Sam"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"name": "Alex"})
     await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
-    assert setup.title == "HearthCycle (Sam)"
+    assert setup.title == "HearthCycle (Alex)"
     assert setup.data["api_key"] == "ovk_test"  # key kept when left empty
 
-    assert hass.states.get("sensor.hearthcycle_sam_current_phase").state == "menstrual"
-    assert hass.states.get("binary_sensor.hearthcycle_sam_period_active").state == "on"
-    assert hass.states.get("sensor.hearthcycle_10_5_1_57_current_phase") is None
+    assert hass.states.get("sensor.hearthcycle_alex_current_phase").state == "menstrual"
+    assert hass.states.get("binary_sensor.hearthcycle_alex_period_active").state == "on"
+    assert hass.states.get("sensor.hearthcycle_192_168_1_10_current_phase") is None
     assert registry.async_get("sensor.my_luteal") is not None  # customised ID untouched
     device = next(iter(dr.async_entries_for_config_entry(dr.async_get(hass), setup.entry_id)))
-    assert device.name == "HearthCycle (Sam)"
+    assert device.name == "HearthCycle (Alex)"
 
 
 async def test_unmark_cycle_start(hass, setup, client, hass_ws_client):

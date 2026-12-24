@@ -29,7 +29,7 @@ def test_apply_changes_is_idempotent_and_handles_deletes():
     held = {"2026-12-13": {"period": True, "flow": "medium", "start": True, "uncertain": False}}
     feed = {
         "days": [
-            {"date": "2026-12-14", "is_period": True, "flow": "light", "changed_by": "Home Assistant · Sam"},
+            {"date": "2026-12-14", "is_period": True, "flow": "light", "changed_by": "Home Assistant · Alex"},
             {"date": "2026-12-14", "is_period": True, "flow": "light"},
             {"date": "2026-12-13", "is_period": False, "mood": 3},
         ],
@@ -136,12 +136,12 @@ async def test_day_editor_reads_and_writes_with_user_label(hass, entry, modern, 
 
 
 async def test_change_webhook_registered_with_manage_key(hass, entry, modern):
-    await hass.config.async_update(internal_url="http://10.5.1.107:8123")
+    await hass.config.async_update(internal_url="http://192.168.1.20:8123")
     modern.current_key.return_value = {**CURRENT_KEY, "scopes": ["read", "period", "log", "manage"]}
     coordinator = await _setup(hass, entry)
     webhook_id = entry.data[CONF_WEBHOOK_ID]
     url = modern.set_webhook.call_args.args[0]
-    assert url == f"http://10.5.1.107:8123/api/webhook/{webhook_id}"
+    assert url == f"http://192.168.1.20:8123/api/webhook/{webhook_id}"
 
     # A notice only makes the coordinator ask the feed sooner.
     with patch.object(coordinator, "async_request_refresh", AsyncMock()) as refresh:
@@ -165,7 +165,7 @@ async def test_name_defaults_to_display_name(hass, modern):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     with patch.object(HearthCycleClient, "async_test_connection", AsyncMock(return_value=CURRENT_KEY)):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"base_url": "http://10.5.1.57:30463", "api_key": "ovk_a"}
+            result["flow_id"], {"base_url": "http://192.168.1.10:30463", "api_key": "ovk_a"}
         )
         await hass.async_block_till_done()
-    assert result["title"] == "HearthCycle (Sam)"
+    assert result["title"] == "HearthCycle (Alex)"

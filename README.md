@@ -142,9 +142,9 @@ restart Home Assistant.
    to log period days, **Log** to edit everything, **Manage** for instant updates; see the table
    above) → Create, and copy the key
 4. Settings → Devices & Services → Add Integration → "HearthCycle"; give the account a name (e.g.
-   `Sam`, which makes entities like `sensor.hearthcycle_sam_current_cycle_day`; leave it empty to
+   `Alex`, which makes entities like `sensor.hearthcycle_alex_current_cycle_day`; leave it empty to
    use the display name from HearthCycle), enter your instance's base URL
-   (e.g. `https://cycle.fehlenfusion.com`) and paste the key
+   (e.g. `https://cycle.example.com`) and paste the key
 5. If setup fails with "Could not connect" and you've confirmed the URL works in a browser,
    your HA instance's DNS may not be resolving the hostname (this can happen on HAOS VMs not
    using the same resolver as other LAN clients). Set the optional **IP override** field to
