@@ -82,6 +82,18 @@ yourself:
 
 A sidebar panel in the style of Home Assistant's own pages:
 
+![Today on a desktop](docs/images/desktop-today.png)
+
+<p>
+  <img src="docs/images/phone-today.png" alt="Today on a phone, with the tabs at the bottom" width="250">
+  <img src="docs/images/phone-calendar.png" alt="Calendar on a phone" width="250">
+  <img src="docs/images/phone-day.png" alt="Day editor on a phone, dark theme" width="250">
+</p>
+
+![Insights on a desktop, dark theme](docs/images/desktop-insights.png)
+
+*Screenshots show invented example data.*
+
 - **Today** — a cycle ring (day N of ~average, period and estimated fertile window marked), the
   phase, next period, fertile window and ovulation, and one-tap logging: *Period started today*
   with a flow, or today's flow while a period is running, and *Last day of period* to end it (or
@@ -108,6 +120,14 @@ sex, mood, symptom ids, temperature, mucus, test results, the ovulation mark, cy
 whether a note exists), forecasts, cycles and settings, so everyone the account is shared with
 sees those markers. The text of a note is read from HearthCycle only when someone opens that day.
 Marking a period's last day needs HearthCycle with the period-end API; older servers refuse it.
+
+### Getting around
+
+- **Back** (the browser button, the Android gesture or the arrow in the header) steps through the
+  panel: it closes an open dialog first, then returns to the previous tab.
+- After **5 minutes** without use the panel returns to Today. An editor with unsaved changes is
+  left open.
+- On screens up to 700 px wide the tabs sit at the bottom.
 
 ### Who sees which account
 

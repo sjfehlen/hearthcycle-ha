@@ -82,6 +82,24 @@ const EDIT_FIELDS = [
 const ACCOUNT_KEY = "hearthcycle.account";
 const DAY_MS = 86400000;
 
+// ------------------------------------------------------------------ navigation
+const TABS = [
+  ["today", "Today", "mdi:calendar-today"],
+  ["calendar", "Calendar", "mdi:calendar-month-outline"],
+  ["insights", "Insights", "mdi:chart-box-outline"],
+];
+const HOME_TAB = "today";
+// Left alone this long, the panel goes back to Today
+const IDLE_MS = 5 * 60 * 1000;
+// Last view and when it was last used: {tab, month, at}. No health data.
+const VIEW_KEY = "hearthcycle.view";
+// Our part of history.state, merged beside what Home Assistant keeps there
+const HISTORY_KEY = "hearthcycle";
+const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"];
+
+const monthKey = (date) => (date ? isoDay(date).slice(0, 7) : null);
+const parseMonth = (key) => (/^\d{4}-\d{2}$/.test(key || "") ? parseDay(`${key}-01`) : null);
+
 // ------------------------------------------------------------------ dates
 // HearthCycle days are calendar days: keep them as local midnight, never UTC.
 const parseDay = (iso) => {
@@ -130,6 +148,18 @@ class HearthCyclePanel extends LitElement {
     } catch (_err) {
       this._account = undefined;
     }
+    this._lastActive = 0;
+    this._restored = false;
+    this._popping = false;
+    this._onPopState = () => this._applyHistory();
+    this._onLocationChanged = () => this._onNavigated();
+    this._onActivity = () => this._touch();
+    this._onVisibility = () => {
+      if (document.visibilityState === "visible") this._checkIdle();
+    };
+    this._onKeyDown = (e) => {
+      if (e.key === "Escape" && this._dialog) this._closeDialog();
+    };
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -139,6 +169,15 @@ class HearthCyclePanel extends LitElement {
     this._subscribe();
     // Re-render hourly so "today" moves past midnight
     this._clock = setInterval(() => this.requestUpdate(), 3600000);
+    window.addEventListener("popstate", this._onPopState);
+    window.addEventListener("location-changed", this._onLocationChanged);
+    window.addEventListener("keydown", this._onKeyDown);
+    document.addEventListener("visibilitychange", this._onVisibility);
+    for (const type of ACTIVITY_EVENTS) {
+      window.addEventListener(type, this._onActivity, { capture: true, passive: true });
+    }
+    this._idleTimer = setInterval(() => this._checkIdle(), 15000);
+    this._restoreView();
   }
 
   disconnectedCallback() {
@@ -146,9 +185,19 @@ class HearthCyclePanel extends LitElement {
     this._unsubscribe();
     clearInterval(this._clock);
     clearTimeout(this._toastTimer);
+    clearInterval(this._idleTimer);
+    window.removeEventListener("popstate", this._onPopState);
+    window.removeEventListener("location-changed", this._onLocationChanged);
+    window.removeEventListener("keydown", this._onKeyDown);
+    document.removeEventListener("visibilitychange", this._onVisibility);
+    for (const type of ACTIVITY_EVENTS) {
+      window.removeEventListener(type, this._onActivity, { capture: true });
+    }
+    this._popping = false;
   }
 
   updated(changed) {
+    if (changed.has("_dialog")) this._syncDialog();
     if (changed.has("hass") && this.hass && this.hass.connection !== this._connection) {
       this._subscribe();
     }
@@ -192,6 +241,214 @@ class HearthCyclePanel extends LitElement {
     }
     this._data = null;
     this._subscribe(true);
+  }
+
+  // -------------------------------------------------------------- navigation
+  // Every tab change and dialog is a browser history entry, so back (button or
+  // gesture) steps through the panel before it leaves it. The URL never
+  // changes, so Home Assistant's router stays on the panel.
+
+  get _onOwnPath() {
+    return window.location.pathname.split("/")[1] === (this.panel?.url_path || DOMAIN);
+  }
+
+  get _entry() {
+    return window.history.state?.[HISTORY_KEY];
+  }
+
+  _viewState(depth) {
+    const d = this._dialog;
+    return {
+      depth,
+      tab: this._tab,
+      month: monthKey(this._month),
+      dialog: d ? { type: d.type, date: d.type === "day" ? d.date : null } : null,
+    };
+  }
+
+  _replaceEntry() {
+    if (!this._onOwnPath || this._popping) return;
+    window.history.replaceState(
+      { ...window.history.state, [HISTORY_KEY]: this._viewState(this._entry?.depth || 0) },
+      ""
+    );
+  }
+
+  _pushEntry() {
+    if (!this._onOwnPath) return;
+    // Markers Home Assistant puts on one particular entry don't carry over
+    const { root, dialog, opensDialog, dialogData, refreshUrl, ...base } = window.history.state || {};
+    window.history.pushState(
+      { ...base, [HISTORY_KEY]: this._viewState((this._entry?.depth || 0) + 1) },
+      ""
+    );
+  }
+
+  // Keep history in step with whichever dialog is (or isn't) open
+  _syncDialog() {
+    if (this._popping || !this._onOwnPath || window.history.state?.dialog) return;
+    const held = this._entry?.dialog;
+    if (this._dialog) {
+      if (held) this._replaceEntry();
+      else this._pushEntry();
+    } else if (held) {
+      this._pop(-1);
+    }
+  }
+
+  _pop(delta) {
+    this._popping = true;
+    window.history.go(delta);
+  }
+
+  _applyHistory() {
+    if (!this._onOwnPath) return;
+    const entry = this._entry;
+    if (this._popping) {
+      // Our own history.go() landed: the view already says what it should
+      this._popping = false;
+      if (this._goingHome) {
+        this._goingHome = false;
+        this._replaceEntry();
+      } else {
+        this._syncDialog();
+      }
+      return;
+    }
+    if (!entry) return; // one of Home Assistant's own entries
+    // A write is in flight: its dialog stays
+    if (this._busy && this._dialog && !entry.dialog) {
+      this._pushEntry();
+      return;
+    }
+    const tabChanged = this._tab !== entry.tab;
+    this._tab = TABS.some(([id]) => id === entry.tab) ? entry.tab : HOME_TAB;
+    this._month = parseMonth(entry.month);
+    if (!entry.dialog) {
+      this._dialog = null;
+      this._day = null;
+    } else if (entry.dialog.type === "day" && entry.dialog.date) {
+      if (this._dialog?.date !== entry.dialog.date) this._openDay(entry.dialog.date);
+    } else if (entry.dialog.type === "pregnancy") {
+      if (this._dialog?.type !== "pregnancy") this._dialog = { type: "pregnancy", by: "due_date", date: "" };
+    } else {
+      // A confirmation can't be brought back by going forward
+      this._dialog = null;
+      this._replaceEntry();
+    }
+    if (tabChanged) window.scrollTo(0, 0);
+    this._saveView();
+  }
+
+  // Home Assistant navigated to the panel again (its sidebar entry)
+  _onNavigated() {
+    if (!this._onOwnPath || this._entry || this._isDirty()) return;
+    this._dialog = null;
+    this._day = null;
+    this._tab = HOME_TAB;
+    this._month = null;
+    this._replaceEntry();
+    this._saveView();
+  }
+
+  _go(tab) {
+    if (tab === this._tab) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    this._tab = tab;
+    this._pushEntry();
+    this._saveView();
+    window.scrollTo(0, 0);
+  }
+
+  _back() {
+    if ((this._entry?.depth || 0) > 0) {
+      window.history.back();
+      return;
+    }
+    this._tab = HOME_TAB;
+    this._replaceEntry();
+    this._saveView();
+  }
+
+  _storedView() {
+    try {
+      return JSON.parse(localStorage.getItem(VIEW_KEY)) || null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  _saveView() {
+    this._lastActive = Date.now();
+    this._savedAt = this._lastActive;
+    try {
+      localStorage.setItem(
+        VIEW_KEY,
+        JSON.stringify({ tab: this._tab, month: monthKey(this._month), at: this._lastActive })
+      );
+    } catch (_err) {
+      // storage disabled: the view lasts as long as the panel
+    }
+  }
+
+  _touch() {
+    this._lastActive = Date.now();
+    if (this._lastActive - (this._savedAt || 0) > 5000) this._saveView();
+  }
+
+  // Opening the panel: the last view if it was used recently, else Today
+  _restoreView() {
+    if (this._restored) {
+      // Home Assistant re-attached this element (tab was hidden)
+      this._checkIdle();
+      return;
+    }
+    this._restored = true;
+    const stored = this._storedView();
+    const entry = this._entry;
+    const fresh = !!stored && Date.now() - stored.at < IDLE_MS;
+    if (fresh) {
+      const tab = entry?.tab || stored.tab;
+      this._tab = TABS.some(([id]) => id === tab) ? tab : HOME_TAB;
+      this._month = parseMonth(entry ? entry.month : stored.month);
+    }
+    // A dialog's entry left over from before has no dialog to show now
+    if (entry?.dialog && entry.depth > 0) this._pop(-1);
+    else if (!fresh && entry?.depth > 0) this._returnHome();
+    else this._replaceEntry();
+    this._saveView();
+  }
+
+  // Something typed that hasn't been saved
+  _isDirty() {
+    if (this._dialog?.type === "pregnancy") return !!this._dialog.date;
+    return this._dialog?.type === "day" && Object.keys(this._draftChanges()).length > 0;
+  }
+
+  _checkIdle() {
+    if (!this._lastActive || Date.now() - this._lastActive < IDLE_MS) return;
+    if (this._busy || this._popping || this._isDirty() || window.history.state?.dialog) return;
+    if (this._tab === HOME_TAB && !this._dialog && !this._month) return;
+    this._returnHome();
+    this._saveView();
+    window.scrollTo(0, 0);
+  }
+
+  // Today, with the panel's history entries unwound
+  _returnHome() {
+    this._dialog = null;
+    this._day = null;
+    this._tab = HOME_TAB;
+    this._month = null;
+    const depth = this._entry?.depth || 0;
+    if (depth > 0 && this._onOwnPath) {
+      this._goingHome = true;
+      this._pop(-depth);
+    } else {
+      this._replaceEntry();
+    }
   }
 
   // ----------------------------------------------------------------- helpers
@@ -624,17 +881,16 @@ class HearthCyclePanel extends LitElement {
   }
 
   _renderHeader() {
-    const tabs = [
-      ["today", "Today", "mdi:calendar-today"],
-      ["calendar", "Calendar", "mdi:calendar-month-outline"],
-      ["insights", "Insights", "mdi:chart-box-outline"],
-    ];
     const accounts = this._data?.accounts || [];
     return html`
       <header>
         <div class="toolbar">
-          ${this.narrow
-            ? html`<button class="icon-btn" title="Menu" @click=${this._toggleMenu}>
+          ${this._tab !== HOME_TAB
+            ? html`<button class="icon-btn" title="Back" aria-label="Back" @click=${() => this._back()}>
+                <ha-icon icon="mdi:arrow-left"></ha-icon>
+              </button>`
+            : this.narrow
+            ? html`<button class="icon-btn" title="Menu" aria-label="Menu" @click=${this._toggleMenu}>
                 <ha-icon icon="mdi:menu"></ha-icon>
               </button>`
             : nothing}
@@ -652,12 +908,12 @@ class HearthCyclePanel extends LitElement {
             : nothing}
         </div>
         <nav class="tabs" role="tablist">
-          ${tabs.map(
+          ${TABS.map(
             ([id, label, icon]) => html`<button
               role="tab"
               aria-selected=${this._tab === id}
               class=${this._tab === id ? "active" : ""}
-              @click=${() => (this._tab = id)}
+              @click=${() => this._go(id)}
             >
               <ha-icon icon=${icon}></ha-icon><span>${label}</span>
             </button>`
@@ -964,6 +1220,14 @@ class HearthCyclePanel extends LitElement {
   _moveMonth(delta) {
     const m = this._shownMonth;
     this._month = new Date(m.getFullYear(), m.getMonth() + delta, 1);
+    this._replaceEntry();
+    this._saveView();
+  }
+
+  _thisMonth() {
+    this._month = null;
+    this._replaceEntry();
+    this._saveView();
   }
 
   _renderCalendar() {
@@ -1037,7 +1301,7 @@ class HearthCyclePanel extends LitElement {
           <button class="icon-btn" title="Next month" @click=${() => this._moveMonth(1)}>
             <ha-icon icon="mdi:chevron-right"></ha-icon>
           </button>
-          ${thisMonth ? nothing : html`<button class="btn small" @click=${() => (this._month = null)}>Today</button>`}
+          ${thisMonth ? nothing : html`<button class="btn small" @click=${() => this._thisMonth()}>Today</button>`}
         </div>
         <div class="grid weekdays">${headers.map((h) => html`<span>${h}</span>`)}</div>
         <div class="grid">${cells}</div>
@@ -1390,7 +1654,7 @@ class HearthCyclePanel extends LitElement {
                 const per = c.period_length ? (c.period_length / len) * 100 : 0;
                 return html`<div class="cycle-row">
                   <div class="cycle-date" title=${c.uncertain ? "Start marked as uncertain" : ""}>
-                    ${this._fmt(c.start, { month: "short", day: "numeric", year: "2-digit" })}${c.uncertain ? " ?" : ""}
+                    ${this._fmt(c.start, { month: "short", day: "numeric", year: "numeric" })}${c.uncertain ? " ?" : ""}
                     ${c.stored_start
                       ? html`<button
                           class="link-btn"
@@ -1793,7 +2057,7 @@ class HearthCyclePanel extends LitElement {
       }
       .chip.fertile {
         background: color-mix(in srgb, var(--ov-fertile) 16%, transparent);
-        color: var(--ov-fertile);
+        color: color-mix(in srgb, var(--ov-fertile) 65%, var(--ov-text));
       }
 
       .log {
@@ -1986,7 +2250,7 @@ class HearthCyclePanel extends LitElement {
       }
       .cal-day .marks {
         position: absolute;
-        top: 2px;
+        top: 5px;
         left: 50%;
         transform: translateX(-50%);
         display: flex;
@@ -2282,7 +2546,7 @@ class HearthCyclePanel extends LitElement {
         margin-left: 6px;
         vertical-align: middle;
         background: color-mix(in srgb, var(--ov-fertile) 16%, transparent);
-        color: var(--ov-fertile);
+        color: color-mix(in srgb, var(--ov-fertile) 65%, var(--ov-text));
       }
       .preg p {
         margin: 0 0 8px;
@@ -2324,6 +2588,74 @@ class HearthCyclePanel extends LitElement {
         color: #fff;
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
         animation: rise 0.2s ease-out;
+      }
+      /* Phones: tabs at the bottom, finger-sized controls */
+      @media (max-width: 700px) {
+        .tabs {
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          z-index: 2;
+          gap: 0;
+          max-width: none;
+          padding: 0 0 env(safe-area-inset-bottom);
+          background: var(--app-header-background-color, var(--primary-color));
+          box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.2);
+        }
+        .tabs button {
+          flex: 1 1 0;
+          box-sizing: border-box;
+          flex-direction: column;
+          justify-content: center;
+          gap: 2px;
+          min-height: 56px;
+          padding: 6px 2px;
+          font-size: 12px;
+          border-bottom: 0;
+          border-top: 3px solid transparent;
+        }
+        .tabs button.active {
+          border-top-color: currentColor;
+        }
+        main,
+        .narrow main {
+          padding-bottom: calc(80px + env(safe-area-inset-bottom));
+        }
+        .toast {
+          bottom: calc(68px + env(safe-area-inset-bottom));
+          width: max-content;
+        }
+        .dialog-foot {
+          padding-bottom: calc(16px + env(safe-area-inset-bottom));
+        }
+      }
+      @media (max-width: 700px), (pointer: coarse) {
+        .btn,
+        .btn.small,
+        .segmented button,
+        select.account {
+          min-height: 44px;
+        }
+        .segmented button {
+          box-sizing: border-box;
+          min-width: 44px;
+          justify-content: center;
+        }
+        .btn {
+          border-radius: 22px;
+        }
+        .segmented button {
+          border-radius: 22px;
+        }
+        .icon-btn {
+          width: 44px;
+          height: 44px;
+        }
+        .link-btn {
+          padding: 8px;
+          margin: -8px -6px;
+        }
       }
       @keyframes rise {
         from {
